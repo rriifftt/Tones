@@ -1,4 +1,5 @@
 pub mod export_ui;
+pub mod fretboard;
 pub mod keyboard;
 pub mod pages;
 
@@ -8,12 +9,17 @@ use std::sync::Arc;
 use nih_plug::prelude::*;
 use nih_plug_egui::resizable_window::ResizableWindow;
 use nih_plug_egui::{create_egui_editor, egui};
-use tones_core::{PitchClass, ScaleSpec, ScaleTypeId, VoicedChord};
+use tones_core::{GuitarTuning, PitchClass, ScaleSpec, ScaleTypeId, VoicedChord};
+use tones_detect::{note_mask_to_pitch_class_mask, rank_scales_for_pitch_mask};
+use tones_voicing::KEYSWITCH_VOICING_IDS;
 
 use crate::editor::export_ui::{
     export_progression_file, export_single_chord_file, open_export_folder,
 };
+use crate::editor::fretboard::draw_guitar_fretboard;
 use crate::editor::keyboard::draw_piano_keyboard;
+use crate::editor::pages::browse::BrowsePage;
+use crate::editor::pages::colors::ColorsPage;
 use crate::editor::pages::create_suggest::CreateSuggestPage;
 use crate::params::TonesParams;
 use crate::sync::AtomicFeedback;
@@ -31,6 +37,12 @@ pub trait EditorPagePlugin: Send + Sync {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorAppContext<'_>);
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum VisualizerMode {
+    Piano,
+    Guitar,
+}
+
 pub struct UiState {
     pub active_page_idx: usize,
     pub selected_slot: Option<usize>,
@@ -38,6 +50,10 @@ pub struct UiState {
     pub hover_preview_notes: Vec<u8>,
     pub export_status: Option<String>,
     pub ui_zoom: f32,
+    pub visualizer_mode: VisualizerMode,
+    /// Accumulated 12-bit pitch class history from live MIDI input for scale detection.
+    pub detect_history_pc_mask: u16,
+    pub last_detected_chord_label: Option<String>,
 }
 
 impl Default for UiState {
@@ -49,6 +65,9 @@ impl Default for UiState {
             hover_preview_notes: Vec::new(),
             export_status: None,
             ui_zoom: 1.0,
+            visualizer_mode: VisualizerMode::Piano,
+            detect_history_pc_mask: 0,
+            last_detected_chord_label: None,
         }
     }
 }
@@ -67,7 +86,11 @@ struct EditorShell {
 impl Default for EditorShell {
     fn default() -> Self {
         Self {
-            pages: vec![Box::new(CreateSuggestPage::default())],
+            pages: vec![
+                Box::new(CreateSuggestPage::default()),
+                Box::new(BrowsePage::default()),
+                Box::new(ColorsPage::default()),
+            ],
             ui_state: UiState::default(),
         }
     }
@@ -139,16 +162,69 @@ pub fn create(params: Arc<TonesParams>, feedback: Arc<AtomicFeedback>) -> Option
                             );
                             ui.add_space(6.0);
 
-                            let scale = params.project.with_state(|s| s.current_scale);
+                            let (scale, mut tuning) = params
+                                .project
+                                .with_state(|s| (s.current_scale, s.guitar_tuning));
                             let out_mask = feedback.output_mask();
                             let in_mask = feedback.input_mask();
-                            draw_piano_keyboard(
-                                ui,
-                                &scale,
-                                out_mask,
-                                in_mask,
-                                &shell.ui_state.hover_preview_notes,
-                            );
+
+                            // Visualizer Mode Switcher (Piano / Guitar Fretboard)
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Visualizer:")
+                                        .small()
+                                        .color(TEXT_MUTED),
+                                );
+                                ui.selectable_value(
+                                    &mut shell.ui_state.visualizer_mode,
+                                    VisualizerMode::Piano,
+                                    "Piano",
+                                );
+                                ui.selectable_value(
+                                    &mut shell.ui_state.visualizer_mode,
+                                    VisualizerMode::Guitar,
+                                    "Guitar",
+                                );
+                                if shell.ui_state.visualizer_mode == VisualizerMode::Guitar {
+                                    let old_t = tuning;
+                                    egui::ComboBox::from_id_salt("guitar_tuning_combo")
+                                        .width(145.0)
+                                        .selected_text(tuning.display_name())
+                                        .show_ui(ui, |ui| {
+                                            for t in GuitarTuning::ALL {
+                                                ui.selectable_value(&mut tuning, t, t.display_name());
+                                            }
+                                        });
+                                    if tuning != old_t {
+                                        let sync_on = params.timeline_sync.value();
+                                        params.project.mutate_state(sync_on, |s| {
+                                            s.guitar_tuning = tuning;
+                                        });
+                                    }
+                                }
+                            });
+
+                            match shell.ui_state.visualizer_mode {
+                                VisualizerMode::Piano => {
+                                    draw_piano_keyboard(
+                                        ui,
+                                        &scale,
+                                        out_mask,
+                                        in_mask,
+                                        &shell.ui_state.hover_preview_notes,
+                                    );
+                                }
+                                VisualizerMode::Guitar => {
+                                    draw_guitar_fretboard(
+                                        ui,
+                                        &scale,
+                                        tuning,
+                                        out_mask,
+                                        in_mask,
+                                        &shell.ui_state.hover_preview_notes,
+                                    );
+                                }
+                            }
                         });
 
                     // 3. Central Workspace: Pluggable Page (fills remaining height cleanly)
@@ -255,6 +331,63 @@ fn draw_top_bar(
                     }
                 }
 
+                ui.separator();
+
+                // Phase 2 Live MIDI Chord & Scale Detector Badge
+                let in_mask = feedback.input_mask();
+                if in_mask != 0 {
+                    let pc_mask = note_mask_to_pitch_class_mask(in_mask);
+                    shell.ui_state.detect_history_pc_mask |= pc_mask;
+                    let det = params.project.registry().detect_midi(in_mask, None);
+                    if let Some(chord) = det.detected_chord {
+                        let prefer_flats =
+                            params.project.with_state(|s| s.current_scale.prefer_flats());
+                        shell.ui_state.last_detected_chord_label =
+                            Some(chord.display_name_with_flats(prefer_flats));
+                    }
+                }
+
+                let det_text = shell
+                    .ui_state
+                    .last_detected_chord_label
+                    .as_deref()
+                    .unwrap_or("—");
+                ui.label(
+                    egui::RichText::new(format!("Detect: {det_text}"))
+                        .small()
+                        .strong()
+                        .color(egui::Color32::from_rgb(255, 166, 62)),
+                );
+
+                if shell.ui_state.detect_history_pc_mask.count_ones() >= 3 {
+                    let ranked =
+                        rank_scales_for_pitch_mask(shell.ui_state.detect_history_pc_mask, None);
+                    if let Some((top_scale, conf)) = ranked.first().copied() {
+                        let label = format!(
+                            "Key? {} {} ({conf:.0}%)",
+                            top_scale.tonic.name_sharp(),
+                            top_scale.scale_type_id.display_name()
+                        );
+                        if ui
+                            .small_button(label)
+                            .on_hover_text("Click to adopt detected Key & Scale from your MIDI playing")
+                            .clicked()
+                        {
+                            params.project.mutate_state(sync_enabled, |s| {
+                                s.current_scale = top_scale;
+                            });
+                        }
+                    }
+                    if ui
+                        .small_button("Reset")
+                        .on_hover_text("Clear MIDI detection history")
+                        .clicked()
+                    {
+                        shell.ui_state.detect_history_pc_mask = 0;
+                        shell.ui_state.last_detected_chord_label = None;
+                    }
+                }
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Live window size display + UI Zoom selector (drag bottom-right corner to resize W x H)
                     let (cur_w, cur_h) = params.editor_state.size();
@@ -318,13 +451,16 @@ fn draw_progression_and_export_bar(
     let tempo_bpm = feedback.tempo_bpm();
     let playing_slot = feedback.active_slot_index.load(Ordering::Relaxed);
     let voiced_prog = params.project.compute_voiced_progression();
-    let (scale, mut bind_white, mut embed_markers) = params.project.with_state(|s| {
-        (
-            s.current_scale,
-            s.bind_white_keys_only,
-            s.embed_chord_markers_on_export,
-        )
-    });
+    let (scale, mut bind_white, mut embed_markers, mut keyswitches_on) =
+        params.project.with_state(|s| {
+            (
+                s.current_scale,
+                s.bind_white_keys_only,
+                s.embed_chord_markers_on_export,
+                s.keyswitches_enabled,
+            )
+        });
+    let active_ks_var = feedback.active_voicing_variation.load(Ordering::Relaxed) as usize;
     let prefer_flats = scale.prefer_flats();
 
     egui::Frame::NONE
@@ -347,6 +483,33 @@ fn draw_progression_and_export_bar(
                     params.project.mutate_state(sync_enabled, |s| {
                         s.bind_white_keys_only = bind_white;
                     });
+                }
+
+                if ui
+                    .checkbox(&mut keyswitches_on, "Keyswitch (C1-F1)")
+                    .on_hover_text("Use MIDI keys C1..F1 to switch voicing variations live (Auto VL / Drop 2 / Drop 3 / Open 1 / Open 2 / Guitar)")
+                    .changed()
+                {
+                    params.project.mutate_state(sync_enabled, |s| {
+                        s.keyswitches_enabled = keyswitches_on;
+                    });
+                }
+                if keyswitches_on {
+                    let ks_id = KEYSWITCH_VOICING_IDS
+                        .get(active_ks_var)
+                        .copied()
+                        .unwrap_or("voicing.auto_voice_lead");
+                    let ks_name = params
+                        .project
+                        .registry()
+                        .find_voicing(ks_id)
+                        .map(|v| v.display_name())
+                        .unwrap_or("Auto VL");
+                    ui.label(
+                        egui::RichText::new(format!("[KS: {ks_name}]"))
+                            .small()
+                            .color(egui::Color32::from_rgb(255, 202, 58)),
+                    );
                 }
 
                 if ui.checkbox(&mut embed_markers, "Chord Markers").changed() {

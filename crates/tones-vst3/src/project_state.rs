@@ -3,15 +3,16 @@ use std::sync::{Arc, Mutex};
 use nih_plug::params::persist::PersistentField;
 use serde::{Deserialize, Serialize};
 use tones_core::{
-    BeatRange, ChordQuality, ChordSpec, FeatureRegistry, PitchClass, ProgressionSlot, ScaleSpec,
-    ScaleTypeId, VoicedChord, VoicingParams,
+    BeatRange, ChordQuality, ChordSpec, FeatureRegistry, GuitarTuning, PitchClass,
+    ProgressionSlot, ScaleSpec, ScaleTypeId, VoicedChord, VoicingParams,
 };
+use tones_detect::register_default_detectors;
 use tones_suggest::register_default_advisors;
-use tones_voicing::{register_default_voicers, ID_AUTO_VOICE_LEAD};
+use tones_voicing::{register_default_voicers, ID_AUTO_VOICE_LEAD, KEYSWITCH_VOICING_IDS};
 
 use crate::sync::{
     CompiledBeatEvent, LockFreeTripleBuffer, RealtimePlaybackPlan, MAX_CHORD_SLOTS,
-    MAX_COMPILED_EVENTS, NUM_BIND_KEYS,
+    MAX_COMPILED_EVENTS, MAX_KEYSWITCH_VARIATIONS, NUM_BIND_KEYS,
 };
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
@@ -30,6 +31,10 @@ pub struct ProjectStateV1 {
     pub progression: Vec<ProgressionSlot>,
     #[serde(default)]
     pub embed_chord_markers_on_export: bool,
+    #[serde(default)]
+    pub keyswitches_enabled: bool,
+    #[serde(default)]
+    pub guitar_tuning: GuitarTuning,
 }
 
 impl Default for ProjectStateV1 {
@@ -50,15 +55,18 @@ impl Default for ProjectStateV1 {
                 ProgressionSlot::new(ChordSpec::new(PitchClass::G, ChordQuality::Dom7), 4.0),
             ],
             embed_chord_markers_on_export: true,
+            keyswitches_enabled: false,
+            guitar_tuning: GuitarTuning::Standard,
         }
     }
 }
 
-/// Builds a Phase 1 default FeatureRegistry with all built-in plugins registered.
+/// Builds a Phase 2 default FeatureRegistry with all built-in plugins registered.
 pub fn build_default_registry() -> FeatureRegistry {
     let mut reg = FeatureRegistry::new();
     register_default_voicers(&mut reg);
     register_default_advisors(&mut reg);
+    register_default_detectors(&mut reg);
     reg
 }
 
@@ -221,6 +229,33 @@ impl SharedProjectBridge {
                     break;
                 }
                 key += 1;
+            }
+        }
+
+        // Pre-compile Phase 2 Keyswitch voicing variations (C1..F1 = MIDI 36..41)
+        plan.keyswitch_enabled = guard.keyswitches_enabled;
+        if guard.keyswitches_enabled {
+            const KEYSWITCH_BASE_NOTE: usize = 36; // C1
+            for (v_idx, &vid) in KEYSWITCH_VOICING_IDS
+                .iter()
+                .take(MAX_KEYSWITCH_VARIATIONS)
+                .enumerate()
+            {
+                let ks_note = KEYSWITCH_BASE_NOTE + v_idx;
+                if ks_note < NUM_BIND_KEYS && plan.midi_bind_map[ks_note] == 0xFF {
+                    plan.keyswitch_map[ks_note] = v_idx as u8;
+                }
+                let mut prev_v: Option<VoicedChord> = None;
+                for (slot_idx, slot) in guard.progression.iter().take(slot_limit).enumerate() {
+                    let voiced = self.registry.voice_chord(
+                        &slot.chord,
+                        prev_v.as_ref(),
+                        &guard.voicing_params,
+                        vid,
+                    );
+                    plan.keyswitch_palettes[v_idx][slot_idx] = voiced;
+                    prev_v = Some(voiced);
+                }
             }
         }
 

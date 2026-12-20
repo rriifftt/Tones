@@ -6,6 +6,7 @@ use tones_core::VoicedChord;
 pub const MAX_CHORD_SLOTS: usize = 64;
 pub const MAX_COMPILED_EVENTS: usize = 2048;
 pub const NUM_BIND_KEYS: usize = 128;
+pub const MAX_KEYSWITCH_VARIATIONS: usize = 6;
 
 /// Pre-compiled beat-timed note event for lock-free audio thread timeline playback.
 #[repr(C)]
@@ -26,7 +27,12 @@ pub struct RealtimePlaybackPlan {
     pub plan_generation: u32,
     /// Maps incoming MIDI note (0..127) -> chord_palette index (0xFF = unbound / pass-through).
     pub midi_bind_map: [u8; NUM_BIND_KEYS],
+    /// Maps incoming MIDI note (0..127) -> voicing variation index 0..MAX_KEYSWITCH_VARIATIONS (0xFF = not a keyswitch).
+    pub keyswitch_map: [u8; NUM_BIND_KEYS],
+    pub keyswitch_enabled: bool,
     pub chord_palette: [VoicedChord; MAX_CHORD_SLOTS],
+    /// Pre-compiled voicing variations for real-time zero-alloc keyswitch switching.
+    pub keyswitch_palettes: [[VoicedChord; MAX_CHORD_SLOTS]; MAX_KEYSWITCH_VARIATIONS],
     pub chord_count: u8,
     /// Audition chord triggered from UI clicks.
     pub audition_chord: VoicedChord,
@@ -44,7 +50,10 @@ impl Default for RealtimePlaybackPlan {
         Self {
             plan_generation: 0,
             midi_bind_map: [0xFF; NUM_BIND_KEYS],
+            keyswitch_map: [0xFF; NUM_BIND_KEYS],
+            keyswitch_enabled: false,
             chord_palette: [VoicedChord::default(); MAX_CHORD_SLOTS],
+            keyswitch_palettes: [[VoicedChord::default(); MAX_CHORD_SLOTS]; MAX_KEYSWITCH_VARIATIONS],
             chord_count: 0,
             audition_chord: VoicedChord::default(),
             audition_trigger_seq: 0,
@@ -139,6 +148,7 @@ pub struct AtomicFeedback {
     active_output_lo: AtomicU64,
     active_output_hi: AtomicU64,
     pub active_slot_index: AtomicU8,
+    pub active_voicing_variation: AtomicU8,
     transport_pos_beats_bits: AtomicU64,
     host_tempo_bpm_bits: AtomicU64,
     pub host_playing: AtomicBool,
@@ -152,6 +162,7 @@ impl Default for AtomicFeedback {
             active_output_lo: AtomicU64::new(0),
             active_output_hi: AtomicU64::new(0),
             active_slot_index: AtomicU8::new(0xFF),
+            active_voicing_variation: AtomicU8::new(0),
             transport_pos_beats_bits: AtomicU64::new(0.0f64.to_bits()),
             host_tempo_bpm_bits: AtomicU64::new(120.0f64.to_bits()),
             host_playing: AtomicBool::new(false),

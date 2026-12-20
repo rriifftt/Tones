@@ -137,6 +137,33 @@ pub enum ChordQuality {
 }
 
 impl ChordQuality {
+    pub const ALL: [ChordQuality; 24] = [
+        Self::Major,
+        Self::Minor,
+        Self::Diminished,
+        Self::Augmented,
+        Self::Sus2,
+        Self::Sus4,
+        Self::Dom7,
+        Self::Maj7,
+        Self::Min7,
+        Self::HalfDim7,
+        Self::Dim7,
+        Self::MinMaj7,
+        Self::Dom7Sus4,
+        Self::Maj9,
+        Self::Min9,
+        Self::Dom9,
+        Self::Add9,
+        Self::MinAdd9,
+        Self::Min11,
+        Self::Dom13,
+        Self::Maj13,
+        Self::Dom7b9,
+        Self::Dom7s9,
+        Self::Dom7Alt,
+    ];
+
     /// Semitone intervals relative to root (including 0 for root).
     pub const fn intervals(self) -> &'static [u8] {
         match self {
@@ -717,6 +744,66 @@ pub struct ChordSuggestion {
     pub voice_leading_cost: u8,
     pub shared_tones_count: u8,
     pub plugin_id: &'static str,
+}
+
+/// Supported 6-string guitar tunings (Phase 2 fretboard & guitar voicing).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GuitarTuning {
+    Standard,
+    DropD,
+    OpenG,
+    Dadgad,
+}
+
+impl Default for GuitarTuning {
+    fn default() -> Self {
+        Self::Standard
+    }
+}
+
+impl GuitarTuning {
+    pub const ALL: [GuitarTuning; 4] = [Self::Standard, Self::DropD, Self::OpenG, Self::Dadgad];
+
+    /// Open string MIDI note numbers from low string (6th) to high string (1st).
+    pub const fn open_strings(self) -> [u8; 6] {
+        match self {
+            Self::Standard => [40, 45, 50, 55, 59, 64], // E2 A2 D3 G3 B3 E4
+            Self::DropD => [38, 45, 50, 55, 59, 64],    // D2 A2 D3 G3 B3 E4
+            Self::OpenG => [38, 43, 50, 55, 59, 62],    // D2 G2 D3 G3 B3 D4
+            Self::Dadgad => [38, 45, 50, 55, 57, 62],   // D2 A2 D3 G3 A3 D4
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard (EADGBE)",
+            Self::DropD => "Drop D (DADGBE)",
+            Self::OpenG => "Open G (DGDGBD)",
+            Self::Dadgad => "DADGAD",
+        }
+    }
+
+    pub const fn string_labels(self) -> [&'static str; 6] {
+        match self {
+            Self::Standard => ["E", "A", "D", "G", "B", "e"],
+            Self::DropD => ["D", "A", "D", "G", "B", "e"],
+            Self::OpenG => ["D", "G", "D", "G", "B", "d"],
+            Self::Dadgad => ["D", "A", "D", "G", "A", "d"],
+        }
+    }
+}
+
+/// Serializable JSON chord pack definition (Phase 2 Browse Packs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChordPack {
+    pub id: String,
+    pub name: String,
+    pub genre: String,
+    pub mood: String,
+    #[serde(default)]
+    pub description: String,
+    pub scale: ScaleSpec,
+    pub chords: Vec<ProgressionSlot>,
 }
 
 /// Result returned by a DetectorPlugin (Phase 2+).

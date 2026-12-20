@@ -1,5 +1,5 @@
 use crate::theory::{
-    ChordSpec, ChordSuggestion, SuggestionContext, VoicedChord, VoicingParams,
+    ChordSpec, ChordSuggestion, DetectionResult, SuggestionContext, VoicedChord, VoicingParams,
 };
 use crate::traits::{
     BlockChordMotion, DetectorPlugin, MotionPlugin, SuggestionPlugin, VoicingPlugin,
@@ -133,6 +133,15 @@ impl FeatureRegistry {
             }
         });
         raw
+    }
+
+    /// Runs the first registered DetectorPlugin on an active MIDI note mask.
+    pub fn detect_midi(&self, active_notes_mask: u128, bass_note: Option<u8>) -> DetectionResult {
+        if let Some(det) = self.detector_plugins.first() {
+            det.analyze_chroma(active_notes_mask, bass_note)
+        } else {
+            DetectionResult::default()
+        }
     }
 
     /// Helper to voice a single chord using the active voicing plugin.

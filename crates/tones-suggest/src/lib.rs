@@ -5,11 +5,13 @@ use tones_core::{
 
 pub const ID_DIATONIC: &str = "builtin.diatonic";
 pub const ID_BORROWED_SECONDARY: &str = "builtin.borrowed_secondary";
+pub const ID_ADVENTUROUS_COLOR: &str = "builtin.adventurous_color";
 
-/// Registers all Phase 1 required suggestion plugins into the registry.
+/// Registers all Phase 1 & Phase 2 suggestion plugins into the registry.
 pub fn register_default_advisors(registry: &mut FeatureRegistry) {
     registry.register_suggestion(Box::new(DiatonicAdvisorPlugin));
     registry.register_suggestion(Box::new(BorrowedAndSecondaryPlugin));
+    registry.register_suggestion(Box::new(AdventurousColorPlugin));
 }
 
 fn find_scale_degree(ctx: &SuggestionContext, chord: &ChordSpec) -> Option<usize> {
@@ -263,6 +265,140 @@ impl SuggestionPlugin for BorrowedAndSecondaryPlugin {
     }
 }
 
+/// Phase 2 Plugin: Adventurous & Color chord suggestions (chromatic mediants, Neo-Soul slash
+/// chords, passing diminished chords, and lush extended voicings).
+pub struct AdventurousColorPlugin;
+
+impl SuggestionPlugin for AdventurousColorPlugin {
+    fn id(&self) -> &'static str {
+        ID_ADVENTUROUS_COLOR
+    }
+
+    fn category_label(&self) -> &'static str {
+        "Adventurous & Color"
+    }
+
+    fn suggest(&self, ctx: &SuggestionContext, out: &mut Vec<ChordSuggestion>) {
+        let anchor_root = ctx
+            .prev_chord
+            .as_ref()
+            .map(|v| v.spec.root)
+            .unwrap_or(ctx.scale.tonic);
+        let tonic = ctx.scale.tonic;
+
+        // 1. Chromatic Mediants (major/minor 3rd shifts from anchor chord)
+        let mediants = [
+            (
+                ChordSpec::new(anchor_root.transpose(4), ChordQuality::Maj7),
+                "Upper Major Mediant (+M3)",
+                82.0,
+            ),
+            (
+                ChordSpec::new(anchor_root.transpose(8), ChordQuality::Maj7),
+                "Lower Major Mediant (-M3)",
+                83.0,
+            ),
+            (
+                ChordSpec::new(anchor_root.transpose(3), ChordQuality::Maj9),
+                "Cinematic Minor Mediant (+m3)",
+                81.0,
+            ),
+            (
+                ChordSpec::new(anchor_root.transpose(9), ChordQuality::Maj7),
+                "Bright Submediant Shift (-m3)",
+                78.0,
+            ),
+        ];
+
+        for (chord, reason, score) in mediants {
+            if !ctx.scale.is_chord_diatonic(&chord) {
+                out.push(ChordSuggestion {
+                    chord,
+                    preview_voicing: VoicedChord::default(),
+                    category: SuggestionCategory::Adventurous,
+                    roman_numeral: ctx.scale.roman_numeral(&chord),
+                    reason_tag: reason.to_string(),
+                    function_score: score,
+                    total_score: score,
+                    voice_leading_cost: 0,
+                    shared_tones_count: 0,
+                    plugin_id: ID_ADVENTUROUS_COLOR,
+                });
+            }
+        }
+
+        // 2. Neo-Soul & Gospel Slash Chords (IV/V, ii9/V, bVII/I)
+        let slash_colors = [
+            (
+                ChordSpec::new(tonic.transpose(5), ChordQuality::Maj7)
+                    .with_bass(tonic.transpose(7)),
+                "IV/V",
+                "Neo-Soul Dominant Pedal (IVmaj7/V)",
+                86.0,
+            ),
+            (
+                ChordSpec::new(tonic.transpose(2), ChordQuality::Min9)
+                    .with_bass(tonic.transpose(7)),
+                "ii9/V",
+                "Gospel 11th Suspension (ii9/V)",
+                84.0,
+            ),
+            (
+                ChordSpec::new(tonic.transpose(10), ChordQuality::Major).with_bass(tonic),
+                "bVII/I",
+                "Mixolydian Pedal Lift (bVII/I)",
+                80.0,
+            ),
+        ];
+
+        for (chord, roman, reason, score) in slash_colors {
+            out.push(ChordSuggestion {
+                chord,
+                preview_voicing: VoicedChord::default(),
+                category: SuggestionCategory::Adventurous,
+                roman_numeral: roman.to_string(),
+                reason_tag: reason.to_string(),
+                function_score: score,
+                total_score: score,
+                voice_leading_cost: 0,
+                shared_tones_count: 0,
+                plugin_id: ID_ADVENTUROUS_COLOR,
+            });
+        }
+
+        // 3. Passing Diminished 7th Chords (#i°7 -> ii, #iv°7 -> V)
+        let passing_dims = [
+            (
+                ChordSpec::new(tonic.transpose(1), ChordQuality::Dim7),
+                "#idim7",
+                "Chromatic Passing Dim (-> ii)",
+                79.0,
+            ),
+            (
+                ChordSpec::new(tonic.transpose(6), ChordQuality::Dim7),
+                "#ivdim7",
+                "Chromatic Passing Dim (-> V)",
+                80.0,
+            ),
+        ];
+
+        for (chord, roman, reason, score) in passing_dims {
+            out.push(ChordSuggestion {
+                chord,
+                preview_voicing: VoicedChord::default(),
+                category: SuggestionCategory::Adventurous,
+                roman_numeral: roman.to_string(),
+                reason_tag: reason.to_string(),
+                function_score: score,
+                total_score: score,
+                voice_leading_cost: 0,
+                shared_tones_count: 0,
+                plugin_id: ID_ADVENTUROUS_COLOR,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +447,8 @@ mod tests {
         assert!(suggestions
             .iter()
             .any(|s| s.category == SuggestionCategory::SecondaryDominant));
+        assert!(suggestions
+            .iter()
+            .any(|s| s.category == SuggestionCategory::Adventurous));
     }
 }

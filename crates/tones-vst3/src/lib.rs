@@ -1,3 +1,4 @@
+pub mod chord_packs;
 pub mod editor;
 pub mod params;
 pub mod project_state;

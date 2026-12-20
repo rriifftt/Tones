@@ -12,6 +12,7 @@ crate-type = ["cdylib", "lib"]
 tones-core.workspace = true
 tones-voicing.workspace = true
 tones-suggest.workspace = true
+tones-detect.workspace = true
 tones-midi-export.workspace = true
 nih_plug.workspace = true
 nih_plug_egui.workspace = true

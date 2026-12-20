@@ -1,0 +1,15 @@
+{
+  "id": "pack.deep_house_midnight",
+  "name": "Midnight Deep House",
+  "genre": "Electronic / House",
+  "mood": "Hypnotic & Deep",
+  "description": "Dorian minor 9th and 11th stabs built for classic chord-stab house grooves.",
+  "tonic": "A",
+  "scale_type": "Dorian",
+  "chords": [
+    { "root": "A", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "G", "quality": "Maj7", "duration_beats": 4.0 },
+    { "root": "D", "quality": "Dom9", "duration_beats": 4.0 },
+    { "root": "E", "quality": "Min11", "duration_beats": 4.0 }
+  ]
+}

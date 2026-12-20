@@ -1,0 +1,17 @@
+{
+  "id": "pack.lofi_rainy",
+  "name": "Rainy Window Lo-Fi",
+  "genre": "Lo-Fi / Chillhop",
+  "mood": "Dreamy & Mellow",
+  "description": "Warm major 7th and borrowed minor iv colors for dusty electric piano loops.",
+  "tonic": "G",
+  "scale_type": "Major",
+  "chords": [
+    { "root": "C", "quality": "Maj9", "duration_beats": 4.0 },
+    { "root": "C", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "B", "quality": "Min7", "duration_beats": 4.0 },
+    { "root": "E", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "A", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "D", "quality": "Dom13", "duration_beats": 4.0 }
+  ]
+}

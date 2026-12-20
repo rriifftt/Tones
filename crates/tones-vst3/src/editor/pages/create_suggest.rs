@@ -34,6 +34,7 @@ impl EditorPagePlugin for CreateSuggestPage {
                 (Some(SuggestionCategory::Borrowed), "Borrowed / Modal"),
                 (Some(SuggestionCategory::SecondaryDominant), "Secondary Dom"),
                 (Some(SuggestionCategory::Substitution), "Substitution"),
+                (Some(SuggestionCategory::Adventurous), "Adventurous"),
             ];
             for &(cat, label) in filters {
                 if ui.selectable_label(self.filter == cat, label).clicked() {
