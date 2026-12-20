@@ -9,15 +9,17 @@ use std::sync::Arc;
 use nih_plug::prelude::*;
 use nih_plug_egui::resizable_window::ResizableWindow;
 use nih_plug_egui::{create_egui_editor, egui};
-use tones_core::{GuitarTuning, PitchClass, ScaleSpec, ScaleTypeId, VoicedChord};
+use tones_core::{ChordSpec, GuitarTuning, PitchClass, ProgressionSlot, ScaleSpec, ScaleTypeId, VoicedChord};
 use tones_detect::{note_mask_to_pitch_class_mask, rank_scales_for_pitch_mask};
 use tones_voicing::KEYSWITCH_VOICING_IDS;
 
 use crate::editor::export_ui::{
-    export_progression_file, export_single_chord_file, open_export_folder,
+    export_motion_progression_file, export_progression_file, export_single_chord_file,
+    open_export_folder,
 };
 use crate::editor::fretboard::draw_guitar_fretboard;
 use crate::editor::keyboard::draw_piano_keyboard;
+use crate::editor::pages::arrange::ArrangePage;
 use crate::editor::pages::browse::BrowsePage;
 use crate::editor::pages::colors::ColorsPage;
 use crate::editor::pages::create_suggest::CreateSuggestPage;
@@ -54,6 +56,7 @@ pub struct UiState {
     /// Accumulated 12-bit pitch class history from live MIDI input for scale detection.
     pub detect_history_pc_mask: u16,
     pub last_detected_chord_label: Option<String>,
+    pub last_detected_chord: Option<ChordSpec>,
 }
 
 impl Default for UiState {
@@ -68,6 +71,7 @@ impl Default for UiState {
             visualizer_mode: VisualizerMode::Piano,
             detect_history_pc_mask: 0,
             last_detected_chord_label: None,
+            last_detected_chord: None,
         }
     }
 }
@@ -90,6 +94,7 @@ impl Default for EditorShell {
                 Box::new(CreateSuggestPage::default()),
                 Box::new(BrowsePage::default()),
                 Box::new(ColorsPage::default()),
+                Box::new(ArrangePage::default()),
             ],
             ui_state: UiState::default(),
         }
@@ -342,6 +347,7 @@ fn draw_top_bar(
                     if let Some(chord) = det.detected_chord {
                         let prefer_flats =
                             params.project.with_state(|s| s.current_scale.prefer_flats());
+                        shell.ui_state.last_detected_chord = Some(chord);
                         shell.ui_state.last_detected_chord_label =
                             Some(chord.display_name_with_flats(prefer_flats));
                     }
@@ -358,6 +364,21 @@ fn draw_top_bar(
                         .strong()
                         .color(egui::Color32::from_rgb(255, 166, 62)),
                 );
+                if let Some(det_chord) = shell.ui_state.last_detected_chord {
+                    if ui
+                        .small_button("+ Capture")
+                        .on_hover_text("Append the last detected MIDI chord to your progression")
+                        .clicked()
+                    {
+                        params.project.mutate_state(sync_enabled, |s| {
+                            if s.progression.len() < 64 {
+                                s.progression.push(ProgressionSlot::new(det_chord, 4.0));
+                            }
+                        });
+                        let new_len = params.project.with_state(|s| s.progression.len());
+                        shell.ui_state.selected_slot = new_len.checked_sub(1);
+                    }
+                }
 
                 if shell.ui_state.detect_history_pc_mask.count_ones() >= 3 {
                     let ranked =
@@ -385,6 +406,7 @@ fn draw_top_bar(
                     {
                         shell.ui_state.detect_history_pc_mask = 0;
                         shell.ui_state.last_detected_chord_label = None;
+                        shell.ui_state.last_detected_chord = None;
                     }
                 }
 
@@ -451,15 +473,35 @@ fn draw_progression_and_export_bar(
     let tempo_bpm = feedback.tempo_bpm();
     let playing_slot = feedback.active_slot_index.load(Ordering::Relaxed);
     let voiced_prog = params.project.compute_voiced_progression();
-    let (scale, mut bind_white, mut embed_markers, mut keyswitches_on) =
-        params.project.with_state(|s| {
-            (
-                s.current_scale,
-                s.bind_white_keys_only,
-                s.embed_chord_markers_on_export,
-                s.keyswitches_enabled,
-            )
-        });
+    let (
+        scale,
+        mut bind_white,
+        mut embed_markers,
+        mut keyswitches_on,
+        current_motion_id,
+        mut export_motions,
+    ) = params.project.with_state(|s| {
+        (
+            s.current_scale,
+            s.bind_white_keys_only,
+            s.embed_chord_markers_on_export,
+            s.keyswitches_enabled,
+            s.active_motion_plugin_id.clone(),
+            s.export_rendered_motions,
+        )
+    });
+    let motion_list: Vec<(&'static str, &'static str)> = params
+        .project
+        .registry()
+        .motion_plugins()
+        .iter()
+        .map(|m| (m.id(), m.display_name()))
+        .collect();
+    let current_motion_name = motion_list
+        .iter()
+        .find(|(id, _)| *id == current_motion_id)
+        .map(|(_, n)| *n)
+        .unwrap_or("Block Chords");
     let active_ks_var = feedback.active_voicing_variation.load(Ordering::Relaxed) as usize;
     let prefer_flats = scale.prefer_flats();
 
@@ -518,6 +560,41 @@ fn draw_progression_and_export_bar(
                     });
                 }
 
+                // Phase 3 Quick Motion Selector (syncs with Chords lane in Arrange)
+                egui::ComboBox::from_id_salt("bottom_motion_combo")
+                    .width(135.0)
+                    .selected_text(format!("Motion: {current_motion_name}"))
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &motion_list {
+                            if ui
+                                .selectable_label(current_motion_id == *id, *name)
+                                .clicked()
+                            {
+                                let new_id = (*id).to_string();
+                                params.project.mutate_state(sync_enabled, |s| {
+                                    s.active_motion_plugin_id = new_id.clone();
+                                    if let Some(ch_lane) = s
+                                        .arrange_lanes
+                                        .iter_mut()
+                                        .find(|l| l.id == "lane.chords")
+                                    {
+                                        ch_lane.motion_plugin_id = new_id;
+                                    }
+                                });
+                            }
+                        }
+                    });
+
+                if ui
+                    .checkbox(&mut export_motions, "Render Motion")
+                    .on_hover_text("When checked, Export Progression .mid renders the active Motion pattern instead of block chords")
+                    .changed()
+                {
+                    params.project.mutate_state(sync_enabled, |s| {
+                        s.export_rendered_motions = export_motions;
+                    });
+                }
+
                 if ui.button("Clear").clicked() {
                     params.project.mutate_state(sync_enabled, |s| {
                         s.progression.clear();
@@ -550,13 +627,27 @@ fn draw_progression_and_export_bar(
                             scale.tonic.name_sharp(),
                             scale.scale_type_id
                         );
-                        match export_progression_file(
-                            &voiced_prog,
-                            &scale_tag,
-                            tempo_bpm,
-                            prefer_flats,
-                            embed_markers,
-                        ) {
+                        let res = if export_motions {
+                            let notes = params.project.compute_active_motion_notes();
+                            export_motion_progression_file(
+                                &voiced_prog,
+                                notes,
+                                current_motion_name,
+                                &scale_tag,
+                                tempo_bpm,
+                                prefer_flats,
+                                embed_markers,
+                            )
+                        } else {
+                            export_progression_file(
+                                &voiced_prog,
+                                &scale_tag,
+                                tempo_bpm,
+                                prefer_flats,
+                                embed_markers,
+                            )
+                        };
+                        match res {
                             Ok(path) => {
                                 ui_state.export_status =
                                     Some(format!("Exported: {}", path.display()));

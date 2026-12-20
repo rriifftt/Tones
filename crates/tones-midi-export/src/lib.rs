@@ -134,6 +134,76 @@ pub fn build_progression_request(
     }
 }
 
+fn build_chord_markers(
+    chords: &[(VoicedChord, f64)],
+    prefer_flats: bool,
+    embed_markers: bool,
+) -> Vec<ChordMarker> {
+    if !embed_markers {
+        return Vec::new();
+    }
+    let mut markers = Vec::with_capacity(chords.len());
+    let mut cursor = 0.0f64;
+    for (voiced, dur) in chords {
+        let len = dur.max(0.25);
+        markers.push(ChordMarker {
+            beat_pos: cursor,
+            label: voiced.spec.display_name_with_flats(prefer_flats),
+        });
+        cursor += len;
+    }
+    markers
+}
+
+/// Phase 3 Helper: builds a Format 0 SMF export request containing Motion-rendered notes
+/// alongside chord-name markers from the progression.
+pub fn build_motion_progression_request(
+    chords: &[(VoicedChord, f64)],
+    rendered_notes: Vec<ScheduledMidiNote>,
+    track_name: &str,
+    tempo_bpm: f64,
+    prefer_flats: bool,
+    embed_markers: bool,
+) -> SmfExportRequest {
+    SmfExportRequest {
+        tempo_bpm: tempo_bpm.clamp(20.0, 300.0),
+        format: MidiExportFormat::Format0SingleTrack,
+        content_mode: MidiExportContentMode::RenderedMotions,
+        embed_chord_markers: embed_markers,
+        chord_markers: build_chord_markers(chords, prefer_flats, embed_markers),
+        tracks: vec![ExportTrackData {
+            name: track_name.to_string(),
+            notes: rendered_notes,
+        }],
+        ..Default::default()
+    }
+}
+
+/// Phase 3 Helper: builds a Format 1 multi-track SMF export request (Track 0 = Tempo + Chord
+/// Markers, Track 1..N = individual Arrange lanes such as Chords, Bass, Arp, Melody).
+pub fn build_multilane_request(
+    chords: &[(VoicedChord, f64)],
+    lane_tracks: Vec<ExportTrackData>,
+    tempo_bpm: f64,
+    prefer_flats: bool,
+    embed_markers: bool,
+) -> SmfExportRequest {
+    let non_empty_tracks: Vec<ExportTrackData> = lane_tracks
+        .into_iter()
+        .filter(|t| !t.notes.is_empty())
+        .collect();
+
+    SmfExportRequest {
+        tempo_bpm: tempo_bpm.clamp(20.0, 300.0),
+        format: MidiExportFormat::Format1MultiTrack,
+        content_mode: MidiExportContentMode::RenderedMotions,
+        embed_chord_markers: embed_markers,
+        chord_markers: build_chord_markers(chords, prefer_flats, embed_markers),
+        tracks: non_empty_tracks,
+        ..Default::default()
+    }
+}
+
 /// Internal raw MIDI event used for deterministic tick sorting.
 #[derive(Clone, Debug)]
 struct RawTrackEvent {
@@ -483,5 +553,52 @@ mod tests {
         let bytes = encode_smf(&req).expect("format 1 encode should succeed");
         assert_eq!(&bytes[8..10], &1u16.to_be_bytes()); // Format 1
         assert_eq!(&bytes[10..12], &3u16.to_be_bytes()); // Tempo track + 2 lane tracks
+    }
+
+    #[test]
+    fn multilane_builder_filters_empty_tracks_and_embeds_markers() {
+        let cmaj7 = VoicedChord::from_notes(
+            ChordSpec::new(PitchClass::C, ChordQuality::Maj7),
+            &[48, 60, 64, 67, 71],
+            96,
+        );
+        let req = build_multilane_request(
+            &[(cmaj7, 4.0)],
+            vec![
+                ExportTrackData {
+                    name: "Chords".to_string(),
+                    notes: vec![ScheduledMidiNote {
+                        start_beats: 0.0,
+                        duration_beats: 4.0,
+                        note: 60,
+                        velocity: 96,
+                        channel: 0,
+                    }],
+                },
+                ExportTrackData {
+                    name: "EmptyLane".to_string(),
+                    notes: Vec::new(),
+                },
+                ExportTrackData {
+                    name: "Bass".to_string(),
+                    notes: vec![ScheduledMidiNote {
+                        start_beats: 0.0,
+                        duration_beats: 2.0,
+                        note: 36,
+                        velocity: 100,
+                        channel: 1,
+                    }],
+                },
+            ],
+            128.0,
+            false,
+            true,
+        );
+        let bytes = encode_smf(&req).expect("multilane encode should succeed");
+        assert_eq!(&bytes[8..10], &1u16.to_be_bytes()); // Format 1
+        assert_eq!(&bytes[10..12], &3u16.to_be_bytes()); // Tempo track + Chords + Bass
+        assert!(bytes.windows(5).any(|w| w == b"Cmaj7"));
+        assert!(bytes.windows(6).any(|w| w == b"Chords"));
+        assert!(bytes.windows(4).any(|w| w == b"Bass"));
     }
 }

@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use tones_core::{MidiExportSink, VoicedChord};
+use tones_core::{MidiExportSink, ScheduledMidiNote, VoicedChord};
 use tones_midi_export::{
-    build_progression_request, build_single_chord_request, encode_smf, DirectoryExportSink,
+    build_motion_progression_request, build_multilane_request, build_progression_request,
+    build_single_chord_request, encode_smf, DirectoryExportSink, ExportTrackData,
 };
 
 /// Exports a single voiced chord to `.mid` in the user's Tones Exports directory.
@@ -37,6 +38,57 @@ pub fn export_progression_file(
         "Tones_{}_{}chords_{}bpm",
         scale_label,
         chords.len(),
+        tempo_bpm.round() as u32
+    );
+    let sink = DirectoryExportSink::default_user_export_dir();
+    sink.export_smf(&name, &bytes).map_err(|e| e.to_string())
+}
+
+/// Phase 3: Exports a single-track progression rendered through the active MotionPlugin.
+pub fn export_motion_progression_file(
+    chords: &[(VoicedChord, f64)],
+    rendered_notes: Vec<ScheduledMidiNote>,
+    motion_label: &str,
+    scale_label: &str,
+    tempo_bpm: f64,
+    prefer_flats: bool,
+    embed_markers: bool,
+) -> Result<PathBuf, String> {
+    let req = build_motion_progression_request(
+        chords,
+        rendered_notes,
+        &format!("Tones {motion_label}"),
+        tempo_bpm,
+        prefer_flats,
+        embed_markers,
+    );
+    let bytes = encode_smf(&req).map_err(|e| e.to_string())?;
+    let name = format!(
+        "Tones_{}_{}_{}bpm",
+        scale_label,
+        motion_label,
+        tempo_bpm.round() as u32
+    );
+    let sink = DirectoryExportSink::default_user_export_dir();
+    sink.export_smf(&name, &bytes).map_err(|e| e.to_string())
+}
+
+/// Phase 3: Exports active multi-lane Arrange tracks as SMF Format 1 (multi-track `.mid`).
+pub fn export_multilane_file(
+    chords: &[(VoicedChord, f64)],
+    tracks: Vec<ExportTrackData>,
+    scale_label: &str,
+    tempo_bpm: f64,
+    prefer_flats: bool,
+    embed_markers: bool,
+) -> Result<PathBuf, String> {
+    let track_count = tracks.len();
+    let req = build_multilane_request(chords, tracks, tempo_bpm, prefer_flats, embed_markers);
+    let bytes = encode_smf(&req).map_err(|e| e.to_string())?;
+    let name = format!(
+        "Tones_{}_Arrange_{}tracks_{}bpm",
+        scale_label,
+        track_count,
         tempo_bpm.round() as u32
     );
     let sink = DirectoryExportSink::default_user_export_dir();

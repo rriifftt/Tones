@@ -1,17 +1,19 @@
 use tones_core::{
-    ChordQuality, ChordSpec, ChordSuggestion, FeatureRegistry, SuggestionCategory,
-    SuggestionContext, SuggestionPlugin, VoicedChord,
+    ChordQuality, ChordSpec, ChordSuggestion, FeatureRegistry, ModulationPathway, ScaleSpec,
+    SuggestionCategory, SuggestionContext, SuggestionPlugin, VoicedChord,
 };
 
 pub const ID_DIATONIC: &str = "builtin.diatonic";
 pub const ID_BORROWED_SECONDARY: &str = "builtin.borrowed_secondary";
 pub const ID_ADVENTUROUS_COLOR: &str = "builtin.adventurous_color";
+pub const ID_MODULATION_PATHWAY: &str = "builtin.modulation_pathway";
 
-/// Registers all Phase 1 & Phase 2 suggestion plugins into the registry.
+/// Registers all Phase 1–3 suggestion plugins into the registry.
 pub fn register_default_advisors(registry: &mut FeatureRegistry) {
     registry.register_suggestion(Box::new(DiatonicAdvisorPlugin));
     registry.register_suggestion(Box::new(BorrowedAndSecondaryPlugin));
     registry.register_suggestion(Box::new(AdventurousColorPlugin));
+    registry.register_suggestion(Box::new(ModulationPathwayPlugin));
 }
 
 fn find_scale_degree(ctx: &SuggestionContext, chord: &ChordSpec) -> Option<usize> {
@@ -399,6 +401,203 @@ impl SuggestionPlugin for AdventurousColorPlugin {
     }
 }
 
+/// Computes 2- to 3-chord modulation bridge pathways from `from_scale` to `to_scale`.
+/// Combines common-chord pivot modulations, direct ii-V-I bridges, and chromatic tritone-sub bridges.
+pub fn compute_modulation_pathways(
+    from_scale: ScaleSpec,
+    to_scale: ScaleSpec,
+    prefer_sevenths: bool,
+) -> Vec<ModulationPathway> {
+    if from_scale == to_scale {
+        return Vec::new();
+    }
+
+    let mut pathways = Vec::new();
+    let from_diatonic = from_scale.diatonic_chords(prefer_sevenths);
+    let to_diatonic = to_scale.diatonic_chords(prefer_sevenths);
+
+    let to_tonic = to_diatonic
+        .first()
+        .map(|(_, c)| *c)
+        .unwrap_or_else(|| ChordSpec::new(to_scale.tonic, ChordQuality::Major));
+    let to_dom = ChordSpec::new(to_scale.tonic.transpose(7), ChordQuality::Dom7);
+    let to_predom = to_diatonic
+        .get(1)
+        .map(|(_, c)| *c)
+        .unwrap_or_else(|| ChordSpec::new(to_scale.tonic.transpose(2), ChordQuality::Min7));
+
+    // 1. Common-Chord Pivot Modulations (chords diatonic to both scales)
+    for (from_deg, from_ch) in &from_diatonic {
+        for (to_deg, to_ch) in &to_diatonic {
+            if from_ch.root == to_ch.root && from_ch.quality == to_ch.quality {
+                // Skip trivial tonic-to-tonic identity
+                if *from_deg == 0 && *to_deg == 0 {
+                    continue;
+                }
+                let pivot = *from_ch;
+                let pivot_label = format!(
+                    "{} (= {} in new key)",
+                    from_scale.roman_numeral(&pivot),
+                    to_scale.roman_numeral(&pivot)
+                );
+
+                // Prefer pre-dominant pivots (ii, IV, vi in destination key)
+                let (chords, romans, score) = if *to_deg == 4 {
+                    (
+                        vec![pivot, to_tonic],
+                        vec![
+                            pivot_label.clone(),
+                            to_scale.roman_numeral(&to_tonic),
+                        ],
+                        93.0,
+                    )
+                } else {
+                    let bonus = if matches!(*to_deg, 1 | 3 | 5) { 96.0 } else { 88.0 };
+                    (
+                        vec![pivot, to_dom, to_tonic],
+                        vec![
+                            pivot_label.clone(),
+                            to_scale.roman_numeral(&to_dom),
+                            to_scale.roman_numeral(&to_tonic),
+                        ],
+                        bonus,
+                    )
+                };
+
+                pathways.push(ModulationPathway {
+                    label: format!("Pivot Bridge via {}", pivot.display_name_with_flats(to_scale.prefer_flats())),
+                    description: format!("Shared pivot {pivot_label} -> V7 -> I"),
+                    target_scale: to_scale,
+                    chords,
+                    roman_numerals: romans,
+                    score,
+                });
+            }
+        }
+    }
+
+    // 2. Direct ii - V7 - I Modulation (works reliably for any distant key)
+    let ii_v_chords = vec![to_predom, to_dom, to_tonic];
+    let ii_v_romans = vec![
+        to_scale.roman_numeral(&to_predom),
+        to_scale.roman_numeral(&to_dom),
+        to_scale.roman_numeral(&to_tonic),
+    ];
+    pathways.push(ModulationPathway {
+        label: "Direct ii-V-I Cadence".to_string(),
+        description: "Clean jazz/pop pre-dominant setup into the new key".to_string(),
+        target_scale: to_scale,
+        chords: ii_v_chords,
+        roman_numerals: ii_v_romans,
+        score: 86.0,
+    });
+
+    // 3. Chromatic Tritone-Sub Modulation (SubV7 -> I)
+    let sub_v = ChordSpec::new(to_scale.tonic.transpose(1), ChordQuality::Dom7);
+    pathways.push(ModulationPathway {
+        label: "Chromatic Tritone-Sub".to_string(),
+        description: "Half-step bass resolution (SubV7 -> I) into distant key".to_string(),
+        target_scale: to_scale,
+        chords: vec![sub_v, to_tonic],
+        roman_numerals: vec!["SubV7".to_string(), to_scale.roman_numeral(&to_tonic)],
+        score: 84.0,
+    });
+
+    pathways.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    pathways.truncate(5);
+    pathways
+}
+
+/// Phase 3 Plugin: Modulation Pathways advisor proposing pivot chords and dominant setups
+/// toward `ctx.destination_scale`.
+pub struct ModulationPathwayPlugin;
+
+impl SuggestionPlugin for ModulationPathwayPlugin {
+    fn id(&self) -> &'static str {
+        ID_MODULATION_PATHWAY
+    }
+
+    fn category_label(&self) -> &'static str {
+        "Modulation Pathways"
+    }
+
+    fn suggest(&self, ctx: &SuggestionContext, out: &mut Vec<ChordSuggestion>) {
+        let Some(dest) = ctx.destination_scale else {
+            return;
+        };
+        if dest == ctx.scale {
+            return;
+        }
+
+        let pathways = compute_modulation_pathways(ctx.scale, dest, ctx.prefer_sevenths);
+        let dest_name = format!(
+            "{} {}",
+            dest.tonic.name_preferred(dest.prefer_flats()),
+            dest.scale_type_id.display_name()
+        );
+
+        for (idx, path) in pathways.iter().enumerate() {
+            if let Some(&first_chord) = path.chords.first() {
+                let roman = path
+                    .roman_numerals
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| dest.roman_numeral(&first_chord));
+                let score = (path.score + 4.0 - idx as f32 * 1.5).clamp(70.0, 99.0);
+                out.push(ChordSuggestion {
+                    chord: first_chord,
+                    preview_voicing: VoicedChord::default(),
+                    category: SuggestionCategory::Modulation,
+                    roman_numeral: roman,
+                    reason_tag: format!("Mod -> {dest_name}: {}", path.label),
+                    function_score: score,
+                    total_score: score,
+                    voice_leading_cost: 0,
+                    shared_tones_count: 0,
+                    plugin_id: ID_MODULATION_PATHWAY,
+                });
+            }
+        }
+
+        // Also offer the destination key's Dominant 7th and Tonic directly for quick modulation
+        let dest_dom = ChordSpec::new(dest.tonic.transpose(7), ChordQuality::Dom7);
+        out.push(ChordSuggestion {
+            chord: dest_dom,
+            preview_voicing: VoicedChord::default(),
+            category: SuggestionCategory::Modulation,
+            roman_numeral: format!("V7 ({dest_name})"),
+            reason_tag: format!("Modulation Dominant -> {dest_name}"),
+            function_score: 94.0,
+            total_score: 94.0,
+            voice_leading_cost: 0,
+            shared_tones_count: 0,
+            plugin_id: ID_MODULATION_PATHWAY,
+        });
+
+        let dest_tonic = dest
+            .diatonic_chords(ctx.prefer_sevenths)
+            .first()
+            .map(|(_, c)| *c)
+            .unwrap_or_else(|| ChordSpec::new(dest.tonic, ChordQuality::Major));
+        out.push(ChordSuggestion {
+            chord: dest_tonic,
+            preview_voicing: VoicedChord::default(),
+            category: SuggestionCategory::Modulation,
+            roman_numeral: format!("I ({dest_name})"),
+            reason_tag: format!("Target Tonic ({dest_name})"),
+            function_score: 92.0,
+            total_score: 92.0,
+            voice_leading_cost: 0,
+            shared_tones_count: 0,
+            plugin_id: ID_MODULATION_PATHWAY,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +649,48 @@ mod tests {
         assert!(suggestions
             .iter()
             .any(|s| s.category == SuggestionCategory::Adventurous));
+    }
+
+    #[test]
+    fn modulation_pathways_finds_pivot_bridges_and_emits_modulation_suggestions() {
+        let from = ScaleSpec::new(PitchClass::C, ScaleTypeId::Major);
+        let to = ScaleSpec::new(PitchClass::G, ScaleTypeId::Major);
+
+        let pathways = compute_modulation_pathways(from, to, true);
+        assert!(!pathways.is_empty());
+        // C Major -> G Major shares Am7 (vi7 = ii7) and Em7 (iii7 = vi7) as pivots
+        assert!(pathways
+            .iter()
+            .any(|p| p.chords.len() == 3
+                && p.chords[0] == ChordSpec::new(PitchClass::A, ChordQuality::Min7)
+                && p.chords[1] == ChordSpec::new(PitchClass::D, ChordQuality::Dom7)
+                && p.chords[2] == ChordSpec::new(PitchClass::G, ChordQuality::Maj7)));
+
+        // Distant key (C Major -> Eb Major) still produces direct ii-V-I and tritone sub bridges
+        let distant = ScaleSpec::new(PitchClass::Ds, ScaleTypeId::Major);
+        let distant_paths = compute_modulation_pathways(from, distant, true);
+        assert!(distant_paths.len() >= 2);
+        assert!(distant_paths
+            .iter()
+            .all(|p| p.chords.last().map(|c| c.root) == Some(PitchClass::Ds)));
+
+        // Plugin integration with FeatureRegistry
+        let mut registry = FeatureRegistry::new();
+        register_default_voicers(&mut registry);
+        register_default_advisors(&mut registry);
+
+        let ctx = SuggestionContext {
+            scale: from,
+            prev_chord: None,
+            target_slot_chord: None,
+            progression_history: Vec::new(),
+            destination_scale: Some(distant),
+            prefer_sevenths: true,
+            voicing_params: VoicingParams::default(),
+        };
+        let suggestions = registry.generate_suggestions(&ctx, ID_AUTO_VOICE_LEAD);
+        assert!(suggestions
+            .iter()
+            .any(|s| s.category == SuggestionCategory::Modulation));
     }
 }
