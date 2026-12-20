@@ -1,0 +1,11 @@
+[package]
+name = "tones-suggest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tones-core.workspace = true
+
+[dev-dependencies]
+tones-voicing.workspace = true

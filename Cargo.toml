@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "xtask",
+    "crates/tones-core",
+    "crates/tones-voicing",
+    "crates/tones-suggest",
+    "crates/tones-midi-export",
+    "crates/tones-vst3",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+nih_plug_xtask = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+
+tones-core = { path = "crates/tones-core" }
+tones-voicing = { path = "crates/tones-voicing" }
+tones-suggest = { path = "crates/tones-suggest" }
+tones-midi-export = { path = "crates/tones-midi-export" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,19 @@
+[package]
+name = "tones-vst3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tones - Modular Music Theory, Chord Suggestion & MIDI Export VST3"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+tones-core.workspace = true
+tones-voicing.workspace = true
+tones-suggest.workspace = true
+tones-midi-export.workspace = true
+nih_plug.workspace = true
+nih_plug_egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
