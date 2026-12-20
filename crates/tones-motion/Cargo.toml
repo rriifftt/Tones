@@ -1,0 +1,11 @@
+[package]
+name = "tones-motion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pluggable performance motion generators (Arp, Strum, Bass Follow, Melody, JSON Patterns) for Tones"
+
+[dependencies]
+tones-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

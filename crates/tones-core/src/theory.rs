@@ -661,14 +661,118 @@ pub enum TrackRole {
     Melody,
 }
 
-/// A scheduled MIDI note event in beat units (used by Motion plugins and SMF export).
-#[derive(Copy, Clone, Debug, PartialEq)]
+impl TrackRole {
+    pub const ALL: [TrackRole; 4] = [Self::Chord, Self::Bass, Self::Arp, Self::Melody];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Chord => "Chords",
+            Self::Arp => "Arp",
+            Self::Bass => "Bass",
+            Self::Melody => "Melody",
+        }
+    }
+}
+
+/// A scheduled MIDI note event in beat units (used by Motion plugins, unlocked Arrange lanes, and SMF export).
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledMidiNote {
     pub start_beats: f64,
     pub duration_beats: f64,
     pub note: u8,
     pub velocity: u8,
     pub channel: u8,
+}
+
+/// A single lane inside the Phase 3 multi-lane Arrange timeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArrangeLaneData {
+    pub id: String,
+    pub name: String,
+    pub role: TrackRole,
+    pub motion_plugin_id: String,
+    pub midi_channel: u8,
+    pub octave_offset: i8,
+    pub muted: bool,
+    pub solo: bool,
+    /// When true, notes are automatically generated from the progression via `motion_plugin_id`.
+    /// When false, `custom_notes` are played/exported and can be edited manually.
+    pub locked: bool,
+    #[serde(default)]
+    pub custom_notes: Vec<ScheduledMidiNote>,
+}
+
+impl ArrangeLaneData {
+    pub fn default_lanes() -> Vec<Self> {
+        vec![
+            Self {
+                id: "lane.chords".to_string(),
+                name: "Chords".to_string(),
+                role: TrackRole::Chord,
+                motion_plugin_id: "motion.block_chord".to_string(),
+                midi_channel: 0,
+                octave_offset: 0,
+                muted: false,
+                solo: false,
+                locked: true,
+                custom_notes: Vec::new(),
+            },
+            Self {
+                id: "lane.bass".to_string(),
+                name: "Bass".to_string(),
+                role: TrackRole::Bass,
+                motion_plugin_id: "motion.bass_root_fifth".to_string(),
+                midi_channel: 1,
+                octave_offset: 0,
+                muted: true,
+                solo: false,
+                locked: true,
+                custom_notes: Vec::new(),
+            },
+            Self {
+                id: "lane.arp".to_string(),
+                name: "Arp".to_string(),
+                role: TrackRole::Arp,
+                motion_plugin_id: "motion.arp_up_16th".to_string(),
+                midi_channel: 2,
+                octave_offset: 0,
+                muted: true,
+                solo: false,
+                locked: true,
+                custom_notes: Vec::new(),
+            },
+            Self {
+                id: "lane.melody".to_string(),
+                name: "Melody".to_string(),
+                role: TrackRole::Melody,
+                motion_plugin_id: "motion.melody_top_line".to_string(),
+                midi_channel: 3,
+                octave_offset: 0,
+                muted: true,
+                solo: false,
+                locked: true,
+                custom_notes: Vec::new(),
+            },
+        ]
+    }
+}
+
+/// A named sketch progression lane for comparing & swapping alternative chord ideas (Phase 3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SketchLane {
+    pub name: String,
+    pub slots: Vec<ProgressionSlot>,
+}
+
+/// A multi-chord modulation bridge pathway from the current scale to a destination scale (Phase 3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModulationPathway {
+    pub label: String,
+    pub description: String,
+    pub target_scale: ScaleSpec,
+    pub chords: Vec<ChordSpec>,
+    pub roman_numerals: Vec<String>,
+    pub score: f32,
 }
 
 /// Parameters controlling how a VoicingPlugin transforms a ChordSpec into a VoicedChord.

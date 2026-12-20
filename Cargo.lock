@@ -2009,6 +2009,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tones-motion"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tones-core",
+]
+
+[[package]]
 name = "tones-suggest"
 version = "0.1.0"
 dependencies = [
@@ -2034,6 +2043,7 @@ dependencies = [
  "tones-core",
  "tones-detect",
  "tones-midi-export",
+ "tones-motion",
  "tones-suggest",
  "tones-voicing",
 ]
