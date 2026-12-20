@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use crate::rt_engine::preview_synth::{CleanEpPreviewSynth, PreviewSynth};
 use crate::rt_engine::voice_mgr::{ActiveVoiceTracker, FixedMidiOutBuffer, VoiceSource};
-use crate::sync::{AtomicFeedback, RealtimePlaybackPlan};
+use crate::sync::{AtomicFeedback, RealtimePlaybackPlan, MAX_KEYSWITCH_VARIATIONS};
 
 /// Minimal value-type transport snapshot decoupled from `nih_plug::ProcessContext` for unit testing.
 #[derive(Copy, Clone, Debug)]
@@ -35,6 +35,7 @@ pub struct RealtimeEngine {
     last_loop_beats: f64,
     input_note_mask: u128,
     active_slot_index: u8,
+    active_voicing_variation: u8,
 }
 
 impl Default for RealtimeEngine {
@@ -47,6 +48,7 @@ impl Default for RealtimeEngine {
             last_loop_beats: -1.0,
             input_note_mask: 0,
             active_slot_index: 0xFF,
+            active_voicing_variation: 0,
         }
     }
 }
@@ -58,6 +60,7 @@ impl RealtimeEngine {
         self.last_loop_beats = -1.0;
         self.input_note_mask = 0;
         self.active_slot_index = 0xFF;
+        self.active_voicing_variation = 0;
     }
 
     pub fn process_block(
@@ -98,15 +101,31 @@ impl RealtimeEngine {
             }
         }
 
-        // 2. Process incoming MIDI (MIDI Bind or Pass-Through)
+        // 2. Process incoming MIDI (Keyswitch, MIDI Bind, or Pass-Through)
         for ev in incoming_midi {
             let note = ev.note & 0x7F;
             if ev.is_note_on && ev.velocity > 0.0 {
+                // Check Phase 2 Voicing Keyswitches first (consumed, not passed through)
+                if plan.keyswitch_enabled {
+                    let ks_var = plan.keyswitch_map[note as usize];
+                    if ks_var != 0xFF && (ks_var as usize) < MAX_KEYSWITCH_VARIATIONS {
+                        self.active_voicing_variation = ks_var;
+                        continue;
+                    }
+                }
+
                 self.input_note_mask |= 1u128 << note;
                 let bound_slot = plan.midi_bind_map[note as usize];
                 if bound_slot != 0xFF && bound_slot < plan.chord_count {
                     self.active_slot_index = bound_slot;
-                    let chord = &plan.chord_palette[bound_slot as usize];
+                    let chord = if plan.keyswitch_enabled
+                        && (self.active_voicing_variation as usize) < MAX_KEYSWITCH_VARIATIONS
+                    {
+                        &plan.keyswitch_palettes[self.active_voicing_variation as usize]
+                            [bound_slot as usize]
+                    } else {
+                        &plan.chord_palette[bound_slot as usize]
+                    };
                     for i in 0..chord.note_count as usize {
                         let cn = chord.notes[i];
                         let vel = ((chord.velocities[i] as f32 / 127.0) * ev.velocity)
@@ -134,6 +153,9 @@ impl RealtimeEngine {
                     );
                 }
             } else {
+                if plan.keyswitch_enabled && plan.keyswitch_map[note as usize] != 0xFF {
+                    continue;
+                }
                 self.input_note_mask &= !(1u128 << note);
                 self.voices
                     .release_by_source(ev.timing, VoiceSource::MidiBind(note), out_midi);
@@ -232,6 +254,9 @@ impl RealtimeEngine {
         feedback
             .active_slot_index
             .store(self.active_slot_index, Ordering::Relaxed);
+        feedback
+            .active_voicing_variation
+            .store(self.active_voicing_variation, Ordering::Relaxed);
         feedback.set_transport_beats(transport.pos_beats);
         feedback.set_tempo_bpm(transport.tempo_bpm);
         feedback
@@ -324,5 +349,87 @@ mod tests {
         assert_eq!(out_midi.as_slice().len(), 5);
         assert!(out_midi.as_slice().iter().all(|e| !e.is_note_on));
         assert_eq!(feedback.output_mask(), 0);
+    }
+
+    #[test]
+    fn keyswitch_switches_midi_bind_voicing_variation_without_allocs() {
+        let mut engine = RealtimeEngine::default();
+        engine.reset(48_000.0);
+
+        let mut plan = RealtimePlaybackPlan::default();
+        plan.chord_count = 1;
+        plan.midi_bind_map[48] = 0; // C3 -> slot 0
+        plan.keyswitch_enabled = true;
+        plan.keyswitch_map[36] = 0; // C1 -> variation 0
+        plan.keyswitch_map[37] = 1; // C#1 -> variation 1 (Drop 2)
+
+        plan.keyswitch_palettes[0][0] = VoicedChord::from_notes(
+            ChordSpec::new(PitchClass::C, ChordQuality::Maj7),
+            &[60, 64, 67, 71],
+            96,
+        );
+        plan.keyswitch_palettes[1][0] = VoicedChord::from_notes(
+            ChordSpec::new(PitchClass::C, ChordQuality::Maj7),
+            &[55, 60, 64, 71], // Drop 2
+            96,
+        );
+
+        let feedback = AtomicFeedback::default();
+        let mut out_midi = FixedMidiOutBuffer::new();
+        let mut left = [0.0f32; 64];
+        let mut right = [0.0f32; 64];
+        let transport = RtTransportSnapshot {
+            playing: false,
+            tempo_bpm: 120.0,
+            pos_beats: 0.0,
+            sample_rate: 48_000.0,
+            num_samples: 64,
+        };
+
+        // Press keyswitch C#1 (37) -> consumed, switches to variation 1
+        let ks_ev = [InMidiEvent {
+            timing: 0,
+            is_note_on: true,
+            channel: 0,
+            note: 37,
+            velocity: 0.9,
+        }];
+        engine.process_block(
+            &plan,
+            transport,
+            &ks_ev,
+            &mut out_midi,
+            &mut left,
+            &mut right,
+            false,
+            0.5,
+            false,
+            &feedback,
+        );
+        assert!(out_midi.as_slice().is_empty(), "keyswitch should not pass through");
+        assert_eq!(feedback.active_voicing_variation.load(Ordering::Relaxed), 1);
+
+        // Now press C3 (48) -> should output Drop 2 voicing (lowest note 55 = G3)
+        let bind_ev = [InMidiEvent {
+            timing: 0,
+            is_note_on: true,
+            channel: 0,
+            note: 48,
+            velocity: 0.8,
+        }];
+        engine.process_block(
+            &plan,
+            transport,
+            &bind_ev,
+            &mut out_midi,
+            &mut left,
+            &mut right,
+            false,
+            0.5,
+            false,
+            &feedback,
+        );
+        let notes: Vec<u8> = out_midi.as_slice().iter().map(|e| e.note).collect();
+        assert_eq!(notes, vec![55, 60, 64, 71]);
     }
 }

@@ -1,0 +1,15 @@
+{
+  "id": "pack.modern_pop_lift",
+  "name": "Modern Pop Lift",
+  "genre": "Pop / Indie",
+  "mood": "Uplifting & Bright",
+  "description": "Anthemic add9 and slash-bass movement with backdoor bVII lift.",
+  "tonic": "E",
+  "scale_type": "Major",
+  "chords": [
+    { "root": "E", "quality": "Add9", "duration_beats": 4.0 },
+    { "root": "B", "quality": "Major", "bass": "Ds", "duration_beats": 4.0 },
+    { "root": "Cs", "quality": "Min7", "duration_beats": 4.0 },
+    { "root": "A", "quality": "Maj9", "duration_beats": 4.0 }
+  ]
+}

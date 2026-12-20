@@ -1,0 +1,17 @@
+{
+  "id": "pack.cinematic_horizon",
+  "name": "Cinematic Horizon",
+  "genre": "Cinematic",
+  "mood": "Epic & Emotional",
+  "description": "Chromatic mediant lift and modal interchange for wide orchestral pads.",
+  "tonic": "D",
+  "scale_type": "NaturalMinor",
+  "chords": [
+    { "root": "D", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "As", "quality": "Maj7", "duration_beats": 4.0 },
+    { "root": "F", "quality": "Add9", "duration_beats": 4.0 },
+    { "root": "C", "quality": "Sus2", "duration_beats": 4.0 },
+    { "root": "G", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "A", "quality": "Dom7Sus4", "duration_beats": 4.0 }
+  ]
+}

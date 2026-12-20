@@ -5,6 +5,7 @@ members = [
     "crates/tones-core",
     "crates/tones-voicing",
     "crates/tones-suggest",
+    "crates/tones-detect",
     "crates/tones-midi-export",
     "crates/tones-vst3",
 ]
@@ -24,6 +25,7 @@ nih_plug_xtask = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 tones-core = { path = "crates/tones-core" }
 tones-voicing = { path = "crates/tones-voicing" }
 tones-suggest = { path = "crates/tones-suggest" }
+tones-detect = { path = "crates/tones-detect" }
 tones-midi-export = { path = "crates/tones-midi-export" }
 
 [profile.release]

@@ -1,0 +1,18 @@
+{
+  "id": "pack.jazz_autumn",
+  "name": "Autumn Cadence",
+  "genre": "Jazz",
+  "mood": "Nostalgic & Smooth",
+  "description": "Classic ii-V-I-IV into relative minor turnaround with secondary dominant.",
+  "tonic": "As",
+  "scale_type": "Major",
+  "chords": [
+    { "root": "C", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "F", "quality": "Dom13", "duration_beats": 4.0 },
+    { "root": "As", "quality": "Maj9", "duration_beats": 4.0 },
+    { "root": "Ds", "quality": "Maj7", "duration_beats": 4.0 },
+    { "root": "A", "quality": "HalfDim7", "duration_beats": 4.0 },
+    { "root": "D", "quality": "Dom7b9", "duration_beats": 4.0 },
+    { "root": "G", "quality": "Min9", "duration_beats": 8.0 }
+  ]
+}

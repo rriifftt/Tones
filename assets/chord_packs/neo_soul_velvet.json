@@ -1,0 +1,15 @@
+{
+  "id": "pack.neo_soul_velvet",
+  "name": "Neo-Soul Velvet",
+  "genre": "Neo-Soul / R&B",
+  "mood": "Warm & Lush",
+  "description": "Lush 9th and 11th chords with a smooth IVmaj7/V dominant suspension.",
+  "tonic": "C",
+  "scale_type": "Major",
+  "chords": [
+    { "root": "F", "quality": "Maj9", "duration_beats": 4.0 },
+    { "root": "E", "quality": "Min7", "duration_beats": 4.0 },
+    { "root": "D", "quality": "Min9", "duration_beats": 4.0 },
+    { "root": "F", "quality": "Maj7", "bass": "G", "duration_beats": 4.0 }
+  ]
+}
